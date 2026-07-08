@@ -52,6 +52,11 @@ from services.factories import (
 )
 from services.queue_service import QueueService
 from utils.formatting import format_fact_result, to_edge_result, to_node_result
+from utils.search_tuning import (
+    apply_liveness_filter,
+    build_edge_search_config,
+    build_node_search_config,
+)
 from utils.type_config import (
     build_edge_type_map,
     build_edge_types,
@@ -578,7 +583,7 @@ async def add_memory(
 async def search_nodes(
     query: str,
     group_ids: str | list[str],
-    max_nodes: int = 10,
+    max_nodes: int | None = None,
     entity_types: list[str] | None = None,
     center_node_uuid: str | None = None,
 ) -> NodeSearchResponse | ErrorResponse:
@@ -587,7 +592,8 @@ async def search_nodes(
     Args:
         query: The search query
         group_ids: Required group ID or list of group IDs. A single string is treated as a list.
-        max_nodes: Maximum number of nodes to return (default: 10)
+        max_nodes: Maximum number of nodes to return (defaults to the server's
+            search.max_nodes setting)
         entity_types: Optional list of entity type names (node labels) to filter by
         center_node_uuid: Optional UUID of a node to center the search around. Results
             closer to this node in the graph are ranked higher.
@@ -598,37 +604,47 @@ async def search_nodes(
         return ErrorResponse(error='Graphiti service not initialized')
 
     try:
+        max_nodes = max_nodes if max_nodes is not None else config.search.max_nodes
+
         client = await graphiti_service.get_client()
 
         normalized_group_ids = coerce_group_ids(group_ids)
         if not normalized_group_ids or any(not group_id for group_id in normalized_group_ids):
             return ErrorResponse(error='At least one group ID is required')
 
-        # Create search filters
-        search_filters = SearchFilters(
-            node_labels=entity_types,
+        search_filters = SearchFilters(node_labels=entity_types)
+
+        node_config = build_node_search_config(
+            reranker=config.search.reranker,
+            mmr_lambda=config.search.mmr_lambda,
+            limit=max_nodes,
+            min_score=config.search.reranker_min_score,
+            center_node_uuid=center_node_uuid,
         )
 
-        # The node_distance reranker uses center_node_uuid to rank nearby nodes.
+        assert node_config.node_config is not None
         results = await client.search(
             query=query,
             group_ids=normalized_group_ids,
             scope='nodes',
-            limit=max_nodes,
-            reranker='node_distance' if center_node_uuid else 'rrf',
+            limit=node_config.limit,
+            reranker=node_config.node_config.reranker,
+            mmr_lambda=node_config.node_config.mmr_lambda,
+            reranker_min_score=node_config.reranker_min_score,
             center_node_uuid=center_node_uuid,
             search_filters=search_filters,
         )
 
-        # Extract nodes from results
         nodes = results.nodes[:max_nodes] if results.nodes else []
+        scores = results.node_reranker_scores[:max_nodes] if results.node_reranker_scores else []
 
         if not nodes:
             return NodeSearchResponse(message='No relevant nodes found', nodes=[])
 
-        # Format the results (embeddings stripped by to_node_result)
-        node_results = [to_node_result(node) for node in nodes]
-
+        node_results = [
+            to_node_result(node, score=(scores[i] if i < len(scores) else None))
+            for i, node in enumerate(nodes)
+        ]
         return NodeSearchResponse(message='Nodes retrieved successfully', nodes=node_results)
     except Exception as e:
         error_msg = str(e)
@@ -640,20 +656,22 @@ async def search_nodes(
 async def search_memory_facts(
     query: str,
     group_ids: str | list[str],
-    max_facts: int = 10,
+    max_facts: int | None = None,
     center_node_uuid: str | None = None,
     edge_types: list[str] | None = None,
     valid_at_after: str | None = None,
     valid_at_before: str | None = None,
     invalid_at_after: str | None = None,
     invalid_at_before: str | None = None,
+    include_invalidated: bool | None = None,
 ) -> FactSearchResponse | ErrorResponse:
     """Search the graph memory for relevant facts (entity edges).
 
     Args:
         query: The search query
         group_ids: Required group ID or list of group IDs. A single string is treated as a list.
-        max_facts: Maximum number of facts to return (default: 10)
+        max_facts: Maximum number of facts to return (defaults to the server's
+            search.max_facts setting)
         center_node_uuid: Optional UUID of a node to center the search around
         edge_types: Optional list of edge (fact) type names to filter by
         valid_at_after: Optional ISO-8601 lower bound; only facts whose valid_at is at or
@@ -661,6 +679,9 @@ async def search_memory_facts(
         valid_at_before: Optional ISO-8601 upper bound on a fact's valid_at
         invalid_at_after: Optional ISO-8601 lower bound on a fact's invalid_at
         invalid_at_before: Optional ISO-8601 upper bound on a fact's invalid_at
+        include_invalidated: When True, include superseded/expired facts in
+            results (for historical/temporal reasoning). Defaults to the
+            server's search.exclude_invalidated setting (excluded by default).
     """
     global graphiti_service
 
@@ -668,7 +689,14 @@ async def search_memory_facts(
         return ErrorResponse(error='Graphiti service not initialized')
 
     try:
-        # Validate max_facts parameter
+        # Resolve defaults from config.
+        max_facts = max_facts if max_facts is not None else config.search.max_facts
+        include_invalidated = (
+            include_invalidated
+            if include_invalidated is not None
+            else (not config.search.exclude_invalidated)
+        )
+
         if max_facts <= 0:
             return ErrorResponse(error='max_facts must be a positive integer')
 
@@ -684,26 +712,46 @@ async def search_memory_facts(
         except ValueError as e:
             return ErrorResponse(error=f'Invalid date filter: {e}')
 
+        if not include_invalidated:
+            search_filter = apply_liveness_filter(search_filter)
+
         client = await graphiti_service.get_client()
 
         normalized_group_ids = coerce_group_ids(group_ids)
         if not normalized_group_ids or any(not group_id for group_id in normalized_group_ids):
             return ErrorResponse(error='At least one group ID is required')
 
-        results = await client.search(
-            group_ids=normalized_group_ids,
-            query=query,
+        edge_config = build_edge_search_config(
+            reranker=config.search.reranker,
+            mmr_lambda=config.search.mmr_lambda,
             limit=max_facts,
+            min_score=config.search.reranker_min_score,
+            center_node_uuid=center_node_uuid,
+        )
+        assert edge_config.edge_config is not None
+
+        results = await client.search(
+            query=query,
+            group_ids=normalized_group_ids,
             scope='edges',
-            reranker='node_distance' if center_node_uuid else 'rrf',
+            limit=edge_config.limit,
+            reranker=edge_config.edge_config.reranker,
+            mmr_lambda=edge_config.edge_config.mmr_lambda,
+            reranker_min_score=edge_config.reranker_min_score,
             center_node_uuid=center_node_uuid,
             search_filters=search_filter,
         )
 
-        if not results.edges:
+        edges = results.edges[:max_facts] if results.edges else []
+        scores = results.edge_reranker_scores[:max_facts] if results.edge_reranker_scores else []
+
+        if not edges:
             return FactSearchResponse(message='No relevant facts found', facts=[])
 
-        facts = [format_fact_result(edge) for edge in results.edges]
+        facts = [
+            format_fact_result(edge, score=(scores[i] if i < len(scores) else None))
+            for i, edge in enumerate(edges)
+        ]
         return FactSearchResponse(message='Facts retrieved successfully', facts=facts)
     except Exception as e:
         error_msg = str(e)

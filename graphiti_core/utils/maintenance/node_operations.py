@@ -632,7 +632,7 @@ async def _semantic_candidate_search(
 
 
 async def _embed_queries(clients: GraphitiClients, queries: list[str]) -> list[list[float]]:
-    query_vectors = await clients.embedder.create_batch(queries)
+    query_vectors = await clients.embedder.create_batch(queries, task_type='query')
 
     if len(query_vectors) != len(queries):
         raise ValueError(

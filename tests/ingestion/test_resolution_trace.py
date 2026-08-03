@@ -244,13 +244,15 @@ async def test_semantic_search_reuses_name_embeddings_only_when_requested(monkey
 
     def make_clients():
         embedder = MagicMock()
-        embedder.create_batch = AsyncMock(side_effect=lambda queries: [[0.5, 0.5]] * len(queries))
+        embedder.create_batch = AsyncMock(
+            side_effect=lambda queries, task_type=None: [[0.5, 0.5]] * len(queries)
+        )
         return SimpleNamespace(driver=MagicMock(), embedder=embedder)
 
     # Default: the embedder gets each name, as before the change.
     clients = make_clients()
     await _semantic_candidate_search(clients, [with_embedding, without_embedding])
-    clients.embedder.create_batch.assert_awaited_once_with(['Ana', 'Acme'])
+    clients.embedder.create_batch.assert_awaited_once_with(['Ana', 'Acme'], task_type='query')
     assert node_ops.node_similarity_search.await_args_list[0].args[1] == [0.5, 0.5]
 
     node_ops.node_similarity_search.reset_mock()
@@ -258,7 +260,7 @@ async def test_semantic_search_reuses_name_embeddings_only_when_requested(monkey
     await _semantic_candidate_search(
         clients, [with_embedding, without_embedding], reuse_name_embeddings=True
     )
-    clients.embedder.create_batch.assert_awaited_once_with(['Acme'])
+    clients.embedder.create_batch.assert_awaited_once_with(['Acme'], task_type='query')
     vectors = [call.args[1] for call in node_ops.node_similarity_search.await_args_list]
     assert vectors == [[1.0, 0.0], [0.5, 0.5]]
 

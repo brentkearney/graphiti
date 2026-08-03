@@ -71,10 +71,10 @@ def vector(text: str) -> list[float]:
 
 
 class StubEmbedder(EmbedderClient):
-    async def create(self, input_data):
+    async def create(self, input_data, task_type=None):
         return vector(str(input_data))
 
-    async def create_batch(self, input_data_list):
+    async def create_batch(self, input_data_list, task_type=None):
         return [vector(text) for text in input_data_list]
 
 

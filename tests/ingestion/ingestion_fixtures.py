@@ -330,7 +330,9 @@ class Harness:
         llm_client.max_tokens = 32768
         llm_client.generate_response = self.llm
         embedder = MagicMock()
-        embedder.create_batch = AsyncMock(side_effect=lambda names: [X for _ in names])
+        embedder.create_batch = AsyncMock(
+            side_effect=lambda names, task_type=None: [X for _ in names]
+        )
         driver = MagicMock()
         driver.graph_operations_interface = None
         self.clients = SimpleNamespace(

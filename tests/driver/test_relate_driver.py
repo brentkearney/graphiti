@@ -108,10 +108,10 @@ EXPECTED_SESSION_EXPORTS = {
 
 
 class _StubEmbedder(EmbedderClient):
-    async def create(self, input_data):
+    async def create(self, input_data, task_type=None):
         return [1.0, 0.0, 0.0]
 
-    async def create_batch(self, input_data_list):
+    async def create_batch(self, input_data_list, task_type=None):
         return [[1.0, 0.0, 0.0] for _ in input_data_list]
 
 

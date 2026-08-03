@@ -201,10 +201,14 @@ class RecordingLLM(LLMClient):
 
 
 class StubEmbedder(EmbedderClient):
-    async def create(self, input_data: str | list[str] | Any = None) -> list[float]:
+    async def create(
+        self, input_data: str | list[str] | Any = None, task_type: str | None = None
+    ) -> list[float]:
         return [0.1] * 8
 
-    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+    async def create_batch(
+        self, input_data_list: list[str], task_type: str | None = None
+    ) -> list[list[float]]:
         return [[0.1] * 8 for _ in input_data_list]
 
 

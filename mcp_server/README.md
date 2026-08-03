@@ -596,7 +596,8 @@ The Graphiti MCP server exposes the following tools:
 - `delete_episode`: Delete an episode and cascade-delete the entities/facts it solely created.
   Requires `group_id`; the tool returns an error if the episode is not in that group.
 - `get_entity_edge`: Get an entity edge by its UUID. Requires `group_id`.
-- `get_episodes`: Get the most recent episodes for required `group_ids`.
+- `get_episodes`: Get the most recent episodes for required `group_ids`. Set `order_by` to
+  `valid_at` (event time, the default), `created_at` (ingestion time), or `uuid`.
 - `clear_graph`: Clear all data from the knowledge graph for required `group_ids`.
 - `get_status`: Get the status of the Graphiti MCP server and database connection.
 

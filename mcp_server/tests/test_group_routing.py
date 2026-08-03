@@ -70,41 +70,41 @@ async def test_group_tools_require_non_empty_groups(
 
 
 @pytest.mark.asyncio
-async def test_get_episodes_queries_each_group_and_sorts_before_truncating(monkeypatch):
+@pytest.mark.parametrize(
+    ('order_by', 'expected'), [('valid_at', 'b'), ('created_at', 'a'), ('uuid', 'b')]
+)
+async def test_get_episodes_queries_each_group_and_sorts_before_truncating(
+    monkeypatch, order_by, expected
+):
     calls = []
-    newest = SimpleNamespace(
-        uuid='newest',
-        name='newest',
-        content='newest',
-        created_at=datetime(2025, 1, 1, tzinfo=UTC),
-        source=SimpleNamespace(value='text'),
-        source_description='test',
-        group_id='group-b',
-    )
-    older = SimpleNamespace(
-        uuid='older',
-        name='older',
-        content='older',
-        created_at=datetime(2024, 1, 1, tzinfo=UTC),
-        source=SimpleNamespace(value='text'),
-        source_description='test',
-        group_id='group-a',
-    )
+    early = datetime(2024, 1, 1, tzinfo=UTC)
+    late = datetime(2025, 1, 1, tzinfo=UTC)
 
-    async def get_by_group_ids(group_ids, limit=None):
-        calls.append((group_ids, limit))
-        return {'group-a': [older], 'group-b': [newest]}[group_ids[0]]
+    async def recent(group_ids, limit, order_by):
+        calls.append((group_ids, limit, order_by))
+        first = group_ids == ['group-a']
+        return [SimpleNamespace(
+            uuid='a' if first else 'b',
+            name='episode',
+            content='content',
+            created_at=late if first else early,
+            valid_at=early if first else late,
+            source=SimpleNamespace(value='text'),
+            source_description='test',
+            group_id=group_ids[0],
+        )]
 
     client = SimpleNamespace(
-        nodes=SimpleNamespace(episode=SimpleNamespace(get_by_group_ids=get_by_group_ids))
+        nodes=SimpleNamespace(episode=SimpleNamespace(get_recent_by_group_ids=recent))
     )
     monkeypatch.setattr(server, 'graphiti_service', FakeGraphitiService(client))
-
-    response = await server.get_episodes(group_ids=['group-a', 'group-b'], max_episodes=1)
-
-    assert calls == [(['group-a'], 1), (['group-b'], 1)]
-    episodes_response = cast(dict[str, Any], response)
-    assert [episode['uuid'] for episode in episodes_response['episodes']] == ['newest']
+    response = await server.get_episodes(
+        group_ids=['group-a', 'group-b'], max_episodes=1, order_by=order_by
+    )
+    assert calls == [(['group-a'], 1, order_by), (['group-b'], 1, order_by)]
+    episodes = cast(dict[str, Any], response)['episodes']
+    assert [episode['uuid'] for episode in episodes] == [expected]
+    assert episodes[0]['valid_at'] == (early if expected == 'a' else late).isoformat()
 
 
 @pytest.mark.asyncio

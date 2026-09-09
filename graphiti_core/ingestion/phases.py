@@ -373,8 +373,10 @@ async def admit_episode(
 
     The store gives the sequence number with the admit lease. With the lease, the
     function reads the previous episodes and writes the episode node with an empty
-    `entity_edges` list. With `uuid`, the function loads the episode and does not
-    write it.
+    `entity_edges` list. With a `uuid` that has a stored episode in the group, the
+    function loads the episode and does not write it. With a `uuid` that no episode
+    has, the function writes the episode with that `uuid`. With a `uuid` that an
+    episode of another group has, the function raises `NodeNotFoundError`.
 
     When the `unit_id` has a live unit, the function raises `UnitInProgressError`. It
     then writes nothing, and it calls no store method that changes state.
@@ -407,37 +409,38 @@ async def admit_episode(
                         require_all=True,
                     )
                 )
-                if uuid is not None:
-                    episode = await EpisodicNode.get_by_uuid(driver, uuid, group_id=group_id)
-                else:
-                    episode_uuid = _episode_uuid(group_id, unit_id)
-                    written = await _written_episodes(driver, [episode_uuid], group_id)
-                    if episode_uuid in written:
-                        # The node is in the graph, and the admission does not change it.
+                episode_uuid = uuid if uuid is not None else _episode_uuid(group_id, unit_id)
+                written = await _written_episodes(driver, [episode_uuid], group_id)
+                if episode_uuid in written:
+                    # The node is in the graph, and the admission does not change it.
+                    episode = written[episode_uuid]
+                    if uuid is None:
                         # The unit keeps the content in memory.
-                        episode = written[episode_uuid]
                         episode.content = episode_body
                         now = episode.created_at
-                    else:
-                        episode = EpisodicNode(
-                            uuid=episode_uuid,
-                            name=name,
-                            group_id=group_id,
-                            labels=[],
-                            source=source,
-                            content=episode_body,
-                            source_description=source_description,
-                            created_at=now,
-                            valid_at=reference_time,
-                        )
-                        await add_nodes_and_edges_bulk(
-                            driver,
-                            [_written_episode(graphiti, episode, [])],
-                            [],
-                            [],
-                            [],
-                            clients.embedder,
-                        )
+                else:
+                    if uuid is not None and await EpisodicNode.get_by_uuids(driver, [uuid]):
+                        # An episode of another group has the uuid. A write would re-home it.
+                        raise NodeNotFoundError(uuid)
+                    episode = EpisodicNode(
+                        uuid=episode_uuid,
+                        name=name,
+                        group_id=group_id,
+                        labels=[],
+                        source=source,
+                        content=episode_body,
+                        source_description=source_description,
+                        created_at=now,
+                        valid_at=reference_time,
+                    )
+                    await add_nodes_and_edges_bulk(
+                        driver,
+                        [_written_episode(graphiti, episode, [])],
+                        [],
+                        [],
+                        [],
+                        clients.embedder,
+                    )
                 # After a retry, the node of the unit is in the graph. It is not its own context.
                 previous_episodes = [
                     previous for previous in previous_episodes if previous.uuid != episode.uuid

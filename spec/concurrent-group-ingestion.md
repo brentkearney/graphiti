@@ -220,7 +220,9 @@ the store assigns `seq` with the lease. The previous episodes of a unit are
 thus the same as in serial ingestion.
 
 When the caller gives `uuid` for an existing episode, step 3 loads that
-episode and does not write it (`graphiti.py` 1448-1450).
+episode and does not write it. When no episode has the `uuid`, step 3 writes the
+episode with that `uuid`. When an episode of another group has the `uuid`, the
+call raises `NodeNotFoundError`.
 
 One attempt at a time has a `unit_id`. A host that retries a task must use
 the same `unit_id`.

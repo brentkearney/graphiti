@@ -175,6 +175,23 @@ async def _validate_saga_scope(
         raise NodeNotFoundError(saga.uuid)
 
 
+async def _get_episode_for_supplied_uuid(
+    driver: GraphDriver, uuid: str, group_id: str
+) -> EpisodicNode | None:
+    """Return the episode of a caller-supplied uuid in this group.
+
+    Returns None when no episode has the uuid, so the caller can create it. Raises
+    NodeNotFoundError when an episode of another group has the uuid: a save would
+    re-home that episode on a backend that shares one database across groups.
+    """
+    try:
+        return await get_episode_by_uuid(driver, uuid, group_id=group_id)
+    except NodeNotFoundError:
+        if await driver.graph_ops.get_group_ids_by_uuid(driver, 'Episodic', uuid):
+            raise
+        return None
+
+
 def _saga_summary_messages_utf8_bytes(messages: list) -> int:
     return sum(len(message.content.encode('utf-8')) for message in messages)
 
@@ -1426,7 +1443,8 @@ class Graphiti:
         group_id : str
             An id for the graph partition the episode is a part of.
         uuid : str | None
-            Optional uuid of the episode.
+            Reprocess an existing episode in this group or create it with this uuid.
+            A uuid owned by another group raises NodeNotFoundError.
         entity_types : dict[str, BaseModel] | None
             Optional. Dictionary mapping entity type names to their Pydantic model definitions.
         excluded_entity_types : list[str] | None
@@ -1495,7 +1513,7 @@ class Graphiti:
 
         if self._concurrent_ingestion_enabled(group_id):
             if uuid is not None:
-                await get_episode_by_uuid(driver, uuid, group_id=group_id)
+                await _get_episode_for_supplied_uuid(driver, uuid, group_id)
             if previous_episode_uuids is not None:
                 await get_episodes_by_uuids(
                     driver, previous_episode_uuids, group_id=group_id, require_all=True
@@ -1536,11 +1554,14 @@ class Graphiti:
                     )
                 )
 
-                # Get or create episode
                 episode = (
-                    await get_episode_by_uuid(driver, uuid, group_id=group_id)
+                    await _get_episode_for_supplied_uuid(driver, uuid, group_id)
                     if uuid is not None
-                    else EpisodicNode(
+                    else None
+                )
+                if episode is None:
+                    episode = EpisodicNode(
+                        **({'uuid': uuid} if uuid is not None else {}),
                         name=name,
                         group_id=group_id,
                         labels=[],
@@ -1550,7 +1571,6 @@ class Graphiti:
                         created_at=now,
                         valid_at=reference_time,
                     )
-                )
 
                 edge_type_map_default = default_edge_type_map(edge_types)
 

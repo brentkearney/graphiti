@@ -23,8 +23,8 @@ providers = [
 ]
 
 [tool.uv]
-# Pillow 13 has the security fixes and requires Python 3.11 or later.
-constraint-dependencies = ["pillow>=13.0.0"]
+# FalkorDB 1.7.1 declares the compatible redis-py range.
+constraint-dependencies = ["pillow>=13.0.0", "falkordb>=1.7.1"]
 # Exclude unpatched orjson (Trail of Bits / OpenAI 2026-12-10 advisory) from
 # transitive resolution (voyageai -> langsmith); meteorjson[orjson] supplies the shim.
 override-dependencies = [

@@ -541,6 +541,25 @@ async def test_c6_new_fact_ends_a_contradicted_fact_of_an_earlier_unit(monkeypat
     assert result_2.report['repair.c6.edge_ended'] == result_2.report['edge.ended'] == 1
 
 
+async def test_c6_a_flagged_candidate_that_shares_no_endpoint_stays_open(monkeypatch):
+    h = Harness(monkeypatch)
+    stored_people(h)
+    h.graph.add(make_node('chess', 'Chess', Z), make_node('bo', 'Bo'))
+    use_llm(h, {'duplicate_facts': [], 'contradicted_facts': [0]})
+    _, (_, result_2) = await commit_two(
+        h,
+        {'create_edges': [make_edge('e1', 'ana', 'acme', 'Ana works at Acme', valid_at=T0)]},
+        # The model flags e1, but the new edge shares no endpoint with it.
+        {'create_edges': [make_edge('e2', 'bo', 'chess', 'Bo plays chess', NEAR_X, valid_at=T1)]},
+    )
+
+    assert h.graph.edges['e1'].invalid_at is None
+    assert h.graph.edges['e1'].expired_at is None
+    assert h.graph.edges['e2'].invalid_at is None
+    assert result_2.change_set.operations == []
+    assert result_2.report['edge.ended'] == 0
+
+
 async def test_c7_a_candidate_that_starts_later_ends_the_new_fact(monkeypatch):
     h = Harness(monkeypatch)
     stored_people(h)

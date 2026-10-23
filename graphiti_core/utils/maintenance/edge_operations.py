@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from time import time
@@ -759,6 +760,40 @@ def enforce_edge_type_signatures(
     return kept_edges, kept_edge_types
 
 
+def _relation_key(name: str) -> str:
+    """Fold case and separators: `MIGRATED_OFF`, `migrated-off` and `Migrated Off` all match."""
+    return re.sub(r'[\s_-]+', '', name or '').casefold()
+
+
+def _could_replace(candidate: EntityEdge, resolved_edge: EntityEdge) -> bool:
+    """True when `resolved_edge` is plausibly a replacement for `candidate`.
+
+    Either it connects the same two entities, and so can restate that relationship; or it shares
+    one endpoint *in the same position* and carries the same relation name, which is what a rename
+    or a re-point looks like. Without this, any semantically similar edge in the group is eligible,
+    and a new fact about a person's side project can retire the fact recording their job.
+
+    The same-pair test ignores direction because extraction direction is not stable, but the
+    shared-endpoint test cannot: with the endpoint in opposite positions the two facts are merely
+    chained through one node, and `A -uses-> B` is not superseded by `B -uses-> C`. Anything where
+    the pair really is the same has already matched above.
+    """
+    candidate_pair = {candidate.source_node_uuid, candidate.target_node_uuid}
+    resolved_pair = {resolved_edge.source_node_uuid, resolved_edge.target_node_uuid}
+
+    if candidate_pair == resolved_pair:
+        return True
+
+    shares_endpoint_role = (
+        candidate.source_node_uuid == resolved_edge.source_node_uuid
+        or candidate.target_node_uuid == resolved_edge.target_node_uuid
+    )
+
+    return shares_endpoint_role and _relation_key(candidate.name) == _relation_key(
+        resolved_edge.name
+    )
+
+
 def _apply_temporal_invalidation(
     resolved_edge: EntityEdge,
     invalidation_candidates: list[EntityEdge],
@@ -1025,8 +1060,21 @@ async def decide_edge_against_candidates(
                 # From FACT INVALIDATION CANDIDATES (adjust index by offset)
                 invalidation_candidates.append(existing_edges[idx - invalidation_idx_offset])
 
+    duplicates = [related_edges[idx] for idx in duplicate_fact_ids]
+
+    # The LLM judges bare fact strings, so it can flag facts that merely mention a shared
+    # entity. Scope against the edge that survives (a chosen duplicate, else the extracted
+    # edge). Filtering here covers retiring the candidate, back-dating (`invalid_at`) the new
+    # edge, and every caller: serial, bulk and the concurrent commit repair.
+    resolved_edge = duplicates[0] if duplicates else extracted_edge
+    invalidation_candidates = [
+        candidate
+        for candidate in invalidation_candidates
+        if _could_replace(candidate, resolved_edge)
+    ]
+
     return EdgeDecision(
-        duplicates=[related_edges[idx] for idx in duplicate_fact_ids],
+        duplicates=duplicates,
         contradicted=invalidation_candidates,
         started_at=start,
     )

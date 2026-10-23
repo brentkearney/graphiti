@@ -273,6 +273,7 @@ The config files support `${VAR_NAME}` and `${VAR_NAME:default}` expansion. Set 
 - `AZURE_OPENAI_ENDPOINT`: Sets the Azure OpenAI endpoint.
 - `AZURE_OPENAI_EMBEDDINGS_ENDPOINT`: Sets the Azure OpenAI embeddings endpoint.
 - `SEMAPHORE_LIMIT`: Sets episode processing concurrency. See [Concurrency and LLM Provider 429 Rate Limit Errors](#concurrency-and-llm-provider-429-rate-limit-errors).
+- `MCP_API_KEY`: Optional Bearer token for MCP endpoint authentication. When set, clients must send `Authorization: Bearer <token>` header. The `/health` endpoint remains unauthenticated.
 
 Set these variables in a `.env` file in the project directory.
 

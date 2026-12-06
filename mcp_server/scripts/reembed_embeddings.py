@@ -19,7 +19,6 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import yaml
-
 from graphiti_core.driver.falkordb_driver import FalkorDriver
 from graphiti_core.edges import EntityEdge
 from graphiti_core.embedder.gemini import GeminiEmbedder, GeminiEmbedderConfig

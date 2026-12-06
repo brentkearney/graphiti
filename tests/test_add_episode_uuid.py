@@ -21,8 +21,8 @@ from uuid import uuid4
 import pytest
 
 from graphiti_core.cross_encoder.client import CrossEncoderClient
-from graphiti_core.embedder import EmbedderClient
 from graphiti_core.driver.driver import GraphProvider
+from graphiti_core.embedder import EmbedderClient
 from graphiti_core.errors import NodeNotFoundError
 from graphiti_core.graphiti import Graphiti
 from graphiti_core.llm_client import LLMClient
@@ -63,11 +63,6 @@ def make_graphiti(graph_driver, llm, embedder, cross_encoder) -> Graphiti:
         embedder=embedder,
         cross_encoder=cross_encoder,
     )
-
-
-def scoped_driver(graphiti: Graphiti):
-    """The driver add_episode wrote through: group_id routes to its own graph on FalkorDB."""
-    return graphiti._resolve_request_scope(group_id)[1]
 
 
 def scoped_driver(graphiti: Graphiti):

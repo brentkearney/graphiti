@@ -22,6 +22,7 @@ from graphiti_core.driver.operations.community_node_ops import CommunityNodeOper
 from graphiti_core.driver.operations.entity_node_ops import EntityNodeOperations
 from graphiti_core.driver.operations.episode_node_ops import (
     EpisodeNodeOperations,
+    EpisodeOrderBy,
     get_episode_by_uuid,
     get_episodes_by_uuids,
 )
@@ -290,6 +291,16 @@ class EpisodeNodeNamespace:
     ) -> list[EpisodicNode]:
         return await self._ops.get_by_group_ids(
             self._driver, require_group_ids(group_ids), limit, uuid_cursor
+        )
+
+    async def get_recent_by_group_ids(
+        self,
+        group_ids: list[str],
+        limit: int | None = None,
+        order_by: EpisodeOrderBy = 'valid_at',
+    ) -> list[EpisodicNode]:
+        return await self._ops.get_recent_by_group_ids(
+            self._driver, require_group_ids(group_ids), limit, order_by
         )
 
     async def get_by_entity_node_uuid(

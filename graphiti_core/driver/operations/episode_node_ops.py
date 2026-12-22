@@ -17,12 +17,40 @@ limitations under the License.
 import json
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from graphiti_core.driver.driver import GraphDriver
 from graphiti_core.driver.query_executor import QueryExecutor, Transaction
 from graphiti_core.errors import NodeNotFoundError
 from graphiti_core.nodes import EpisodicNode
+
+EpisodeOrderBy = Literal['valid_at', 'created_at', 'uuid']
+
+_EPISODE_ORDER_COLUMNS: dict[str, tuple[str, ...]] = {
+    'valid_at': ('valid_at', 'uuid'),
+    'created_at': ('created_at', 'uuid'),
+    'uuid': ('uuid',),
+}
+
+
+def build_episode_order_clause(order_by: EpisodeOrderBy, *, alias: str = '') -> str:
+    columns = _EPISODE_ORDER_COLUMNS.get(order_by)
+    if columns is None:
+        valid = ', '.join(sorted(_EPISODE_ORDER_COLUMNS))
+        raise ValueError(f'Invalid order_by {order_by!r}; expected one of: {valid}')
+    prefix = f'{alias}.' if alias else ''
+    return ', '.join(f'{prefix}{col} DESC' for col in columns)
+
+
+def episode_sort_key(episode: EpisodicNode, order_by: EpisodeOrderBy) -> tuple[Any, ...]:
+    if order_by == 'valid_at':
+        return (episode.valid_at, episode.uuid)
+    if order_by == 'created_at':
+        return (episode.created_at, episode.uuid)
+    if order_by == 'uuid':
+        return (episode.uuid,)
+    valid = ', '.join(sorted(_EPISODE_ORDER_COLUMNS))
+    raise ValueError(f'Invalid order_by {order_by!r}; expected one of: {valid}')
 
 
 def serialize_episode_metadata(metadata: dict[str, Any] | None) -> str | None:
@@ -126,6 +154,15 @@ class EpisodeNodeOperations(ABC):
         group_ids: list[str],
         limit: int | None = None,
         uuid_cursor: str | None = None,
+    ) -> list[EpisodicNode]: ...
+
+    @abstractmethod
+    async def get_recent_by_group_ids(
+        self,
+        executor: QueryExecutor,
+        group_ids: list[str],
+        limit: int | None = None,
+        order_by: EpisodeOrderBy = 'valid_at',
     ) -> list[EpisodicNode]: ...
 
     @abstractmethod

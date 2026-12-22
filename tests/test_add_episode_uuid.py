@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -22,13 +22,16 @@ import pytest
 
 from graphiti_core.cross_encoder.client import CrossEncoderClient
 from graphiti_core.driver.driver import GraphProvider
+from graphiti_core.driver.neo4j.operations.episode_node_ops import Neo4jEpisodeNodeOperations
+from graphiti_core.driver.neo4j.operations.graph_ops import Neo4jGraphMaintenanceOperations
 from graphiti_core.embedder import EmbedderClient
 from graphiti_core.errors import NodeNotFoundError
 from graphiti_core.graphiti import Graphiti
 from graphiti_core.llm_client import LLMClient
-from graphiti_core.nodes import EpisodeType, EpisodicNode
+from graphiti_core.nodes import EpisodeType
 from graphiti_core.tracer import NoOpTracer
 from tests.helpers_test import group_id
+from tests.llm_runtime_helpers import make_llm_runtime
 
 pytest_plugins = ('pytest_asyncio',)
 
@@ -59,7 +62,7 @@ def null_cross_encoder():
 def make_graphiti(graph_driver, llm, embedder, cross_encoder) -> Graphiti:
     return Graphiti(
         graph_driver=graph_driver,
-        llm_client=llm,
+        llm_runtime=make_llm_runtime(llm),
         embedder=embedder,
         cross_encoder=cross_encoder,
     )
@@ -85,14 +88,14 @@ async def test_add_episode_with_fresh_uuid_creates_episode(
         name='fresh-uuid episode',
         episode_body='episode created with a client-supplied uuid',
         source_description='test',
-        reference_time=datetime.now(timezone.utc),
+        reference_time=datetime.now(UTC),
         source=EpisodeType.text,
         group_id=group_id,
         uuid=supplied_uuid,
     )
 
     assert result.episode.uuid == supplied_uuid
-    stored = await EpisodicNode.get_by_uuid(scoped_driver(graphiti), supplied_uuid)
+    stored = await graphiti.nodes.episode.get_by_uuid(supplied_uuid, group_id=group_id)
     assert stored.uuid == supplied_uuid
     assert stored.name == 'fresh-uuid episode'
     assert stored.content == 'episode created with a client-supplied uuid'
@@ -108,7 +111,7 @@ async def test_add_episode_with_existing_uuid_reprocesses_in_place(
     graphiti = make_graphiti(
         graph_driver, empty_extraction_llm_client, null_embedder, null_cross_encoder
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     stored = await graphiti.add_episode(
         name='stored episode',
         episode_body='stored content',
@@ -142,21 +145,26 @@ class OwnedElsewhereDriver:
     """A shared-database driver (Neo4j-like): one episode exists, and group-b owns it."""
 
     provider = GraphProvider.NEO4J
-    graph_operations_interface = None
 
     def __init__(self, owner_group: str, owned_uuid: str):
         self.owner_group = owner_group
         self.owned_uuid = owned_uuid
         self.queries: list[str] = []
+        self.episode_node_ops = Neo4jEpisodeNodeOperations()
+        self.graph_ops = Neo4jGraphMaintenanceOperations()
 
     async def execute_query(self, query: str, **params):
         self.queries.append(query)
         if 'MERGE' in query or 'SET ' in query:
             return [], None, None
+        if 'RETURN DISTINCT n.group_id AS group_id' in query:
+            if params.get('uuid') == self.owned_uuid:
+                return [{'group_id': self.owner_group}], None, None
+            return [], None, None
         if params.get('uuid') == self.owned_uuid and (
             params.get('group_id') in (None, self.owner_group)
         ):
-            now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            now = datetime(2026, 1, 1, tzinfo=UTC)
             record = {
                 'uuid': self.owned_uuid,
                 'name': 'owned',
@@ -188,7 +196,7 @@ async def add_with_uuid(graphiti: Graphiti, supplied_uuid: str, gid: str):
         name='episode',
         episode_body='caller content',
         source_description='test',
-        reference_time=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        reference_time=datetime(2026, 1, 1, tzinfo=UTC),
         group_id=gid,
         uuid=supplied_uuid,
     )

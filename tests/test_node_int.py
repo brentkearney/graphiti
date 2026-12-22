@@ -336,12 +336,14 @@ async def test_episodic_node_recency_ordering(graph_driver):
         ),
     ]
     for episode in episodes:
-        await episode.save(graph_driver)
+        await graph_driver.episode_node_ops.save(graph_driver, episode)
 
     by_name = {episode.name: episode.uuid for episode in episodes}
 
     # Default: event time, newest first.
-    retrieved = await EpisodicNode.get_recent_by_group_ids(graph_driver, [group_id])
+    retrieved = await graph_driver.episode_node_ops.get_recent_by_group_ids(
+        graph_driver, [group_id]
+    )
     assert [episode.uuid for episode in retrieved] == [
         by_name['Most recent events'],
         by_name['Middling events'],
@@ -349,7 +351,7 @@ async def test_episodic_node_recency_ordering(graph_driver):
     ]
 
     # Ingest time puts the backfill first — the ordering that answers "did my write land?"
-    retrieved = await EpisodicNode.get_recent_by_group_ids(
+    retrieved = await graph_driver.episode_node_ops.get_recent_by_group_ids(
         graph_driver, [group_id], order_by='created_at'
     )
     assert [episode.uuid for episode in retrieved] == [
@@ -359,20 +361,22 @@ async def test_episodic_node_recency_ordering(graph_driver):
     ]
 
     # The uuid ordering is still reachable, and still matches the pagination helper's.
-    retrieved = await EpisodicNode.get_recent_by_group_ids(
+    retrieved = await graph_driver.episode_node_ops.get_recent_by_group_ids(
         graph_driver, [group_id], order_by='uuid'
     )
     assert [episode.uuid for episode in retrieved] == sorted(by_name.values(), reverse=True)
-    paginated = await EpisodicNode.get_by_group_ids(graph_driver, [group_id])
+    paginated = await graph_driver.episode_node_ops.get_by_group_ids(graph_driver, [group_id])
     assert [episode.uuid for episode in retrieved] == [episode.uuid for episode in paginated]
 
     # The limit is applied after ordering, so a truncated page is the newest episodes —
     # not an arbitrary subset that a caller could re-sort into the right answer.
-    retrieved = await EpisodicNode.get_recent_by_group_ids(graph_driver, [group_id], limit=2)
+    retrieved = await graph_driver.episode_node_ops.get_recent_by_group_ids(
+        graph_driver, [group_id], limit=2
+    )
     assert [episode.uuid for episode in retrieved] == [
         by_name['Most recent events'],
         by_name['Middling events'],
     ]
 
-    await EpisodicNode.delete_by_group_id(graph_driver, group_id)
+    await graph_driver.episode_node_ops.delete_by_group_id(graph_driver, group_id)
     await graph_driver.close()

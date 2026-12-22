@@ -21,6 +21,8 @@ from typing import Any
 from graphiti_core.driver.driver import GraphProvider
 from graphiti_core.driver.operations.episode_node_ops import (
     EpisodeNodeOperations,
+    EpisodeOrderBy,
+    build_episode_order_clause,
     serialize_episode_metadata,
 )
 from graphiti_core.driver.operations.query_runner import _run
@@ -183,6 +185,34 @@ class NeptuneEpisodeNodeOperations(EpisodeNodeOperations):
             query,
             group_ids=group_ids,
             uuid=uuid_cursor,
+            limit=limit,
+        )
+        return [episodic_node_from_record(r) for r in records]
+
+    async def get_recent_by_group_ids(
+        self,
+        executor: QueryExecutor,
+        group_ids: list[str],
+        limit: int | None = None,
+        order_by: EpisodeOrderBy = 'valid_at',
+    ) -> list[EpisodicNode]:
+        order_clause = build_episode_order_clause(order_by)
+        limit_clause = 'LIMIT $limit' if limit is not None else ''
+        query = (
+            """
+            MATCH (e:Episodic)
+            WHERE e.group_id IN $group_ids
+            RETURN DISTINCT
+            """
+            + EPISODIC_NODE_RETURN_NEPTUNE
+            + f"""
+            ORDER BY {order_clause}
+            """
+            + limit_clause
+        )
+        records, _, _ = await executor.execute_query(
+            query,
+            group_ids=group_ids,
             limit=limit,
         )
         return [episodic_node_from_record(r) for r in records]

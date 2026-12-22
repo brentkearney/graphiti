@@ -21,6 +21,9 @@ from typing import Any
 from graphiti_core.driver.driver import GraphDriver, GraphProvider
 from graphiti_core.driver.operations.episode_node_ops import (
     EpisodeNodeOperations,
+    EpisodeOrderBy,
+    build_episode_order_clause,
+    episode_sort_key,
     serialize_episode_metadata,
 )
 from graphiti_core.driver.query_executor import QueryExecutor, Transaction
@@ -223,6 +226,54 @@ class FalkorEpisodeNodeOperations(EpisodeNodeOperations):
             query,
             group_ids=group_ids,
             uuid=uuid_cursor,
+            limit=limit,
+        )
+        return [episodic_node_from_record(r) for r in records]
+
+    async def get_recent_by_group_ids(
+        self,
+        executor: QueryExecutor,
+        group_ids: list[str],
+        limit: int | None = None,
+        order_by: EpisodeOrderBy = 'valid_at',
+    ) -> list[EpisodicNode]:
+        order_clause = build_episode_order_clause(order_by)
+
+        if (
+            isinstance(executor, GraphDriver)
+            and executor.provider == GraphProvider.FALKORDB
+            and group_ids
+        ):
+            if len(group_ids) == 1:
+                executor = executor.clone(database=group_ids[0])
+            else:
+                all_episodes: list[EpisodicNode] = []
+                for gid in group_ids:
+                    partial = await self.get_recent_by_group_ids(
+                        executor.clone(database=gid), [gid], limit, order_by
+                    )
+                    all_episodes.extend(partial)
+                all_episodes.sort(key=lambda e: episode_sort_key(e, order_by), reverse=True)
+                if limit is not None:
+                    all_episodes = all_episodes[:limit]
+                return all_episodes
+
+        limit_clause = 'LIMIT $limit' if limit is not None else ''
+        query = (
+            """
+            MATCH (e:Episodic)
+            WHERE e.group_id IN $group_ids
+            RETURN DISTINCT
+            """
+            + EPISODIC_NODE_RETURN
+            + f"""
+            ORDER BY {order_clause}
+            """
+            + limit_clause
+        )
+        records, _, _ = await executor.execute_query(
+            query,
+            group_ids=group_ids,
             limit=limit,
         )
         return [episodic_node_from_record(r) for r in records]

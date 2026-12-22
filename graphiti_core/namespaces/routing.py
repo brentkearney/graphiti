@@ -22,6 +22,7 @@ from inspect import BoundArguments, iscoroutinefunction, signature
 from typing import Any
 
 from graphiti_core.driver.driver import GraphProvider
+from graphiti_core.driver.operations.episode_node_ops import episode_sort_key
 from graphiti_core.helpers import require_group_id, require_group_ids
 
 
@@ -129,9 +130,20 @@ def route_grouped_namespace(namespace_class: type[Any]) -> type[Any]:
                     )
                 merged_results = _merge_group_results(results)
                 limit = arguments.get('limit')
-                if all(isinstance(result, list) for result in results) and limit is not None:
-                    merged_results.sort(key=lambda item: item.uuid, reverse=True)
-                    return merged_results[:limit]
+                if all(isinstance(result, list) for result in results):
+                    if 'order_by' in __signature.parameters:
+                        order_by = arguments.get(
+                            'order_by', __signature.parameters['order_by'].default
+                        )
+                        if len(results) > 1:
+                            merged_results.sort(
+                                key=lambda item: episode_sort_key(item, order_by), reverse=True
+                            )
+                        if limit is not None:
+                            return merged_results[:limit]
+                    elif limit is not None:
+                        merged_results.sort(key=lambda item: item.uuid, reverse=True)
+                        return merged_results[:limit]
                 return merged_results
 
             for parameter in ('node', 'edge'):

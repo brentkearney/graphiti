@@ -14,6 +14,7 @@ from graphiti_core.nodes import CommunityNode, EntityNode, create_entity_node_em
 from graphiti_core.tracer import NoOpTracer
 from graphiti_core.utils.datetime_utils import utc_now
 from graphiti_core.utils.maintenance.node_operations import _semantic_candidate_search
+from tests.llm_runtime_helpers import make_llm_runtime
 
 
 class RecordingEmbedder(EmbedderClient):
@@ -53,7 +54,7 @@ def make_community_node(name: str = 'TestCommunity') -> CommunityNode:
 def make_graphiti_clients(embedder: EmbedderClient) -> GraphitiClients:
     return GraphitiClients(
         driver=Mock(spec=GraphDriver),
-        llm_client=Mock(spec=LLMClient),
+        llm_runtime=make_llm_runtime(Mock(spec=LLMClient)),
         embedder=embedder,
         cross_encoder=Mock(spec=CrossEncoderClient),
         tracer=NoOpTracer(),

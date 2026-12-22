@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / 'src'))
 
-from graphiti_core.search.search_config import EdgeReranker, NodeReranker
+from graphiti_core.search.search_config import Reranker
 from graphiti_core.search.search_config_recipes import EDGE_HYBRID_SEARCH_RRF
 from graphiti_core.search.search_filters import ComparisonOperator, DateFilter, SearchFilters
 
@@ -16,7 +16,7 @@ from utils.search_tuning import (
 
 def test_edge_mmr_sets_lambda_and_reranker():
     cfg = build_edge_search_config('mmr', mmr_lambda=0.5, limit=6, min_score=0.0)
-    assert cfg.edge_config.reranker == EdgeReranker.mmr
+    assert cfg.edge_config.reranker == Reranker.mmr
     assert cfg.edge_config.mmr_lambda == 0.5
     assert cfg.limit == 6
     # MMR must never filter: the caller's min_score (0.0 here) is overridden with
@@ -31,13 +31,13 @@ def test_node_mmr_forces_no_filter_min_score():
 
 def test_edge_rrf_keeps_rrf():
     cfg = build_edge_search_config('rrf', mmr_lambda=0.5, limit=4, min_score=0.0)
-    assert cfg.edge_config.reranker == EdgeReranker.rrf
+    assert cfg.edge_config.reranker == Reranker.rrf
     assert cfg.limit == 4
 
 
 def test_edge_cross_encoder_sets_min_score():
     cfg = build_edge_search_config('cross_encoder', mmr_lambda=0.5, limit=6, min_score=0.2)
-    assert cfg.edge_config.reranker == EdgeReranker.cross_encoder
+    assert cfg.edge_config.reranker == Reranker.cross_encoder
     assert cfg.reranker_min_score == 0.2
 
 
@@ -45,12 +45,12 @@ def test_edge_center_node_forces_node_distance():
     cfg = build_edge_search_config(
         'mmr', mmr_lambda=0.5, limit=6, min_score=0.0, center_node_uuid='abc'
     )
-    assert cfg.edge_config.reranker == EdgeReranker.node_distance
+    assert cfg.edge_config.reranker == Reranker.node_distance
 
 
 def test_node_mmr():
     cfg = build_node_search_config('mmr', mmr_lambda=0.5, limit=6, min_score=0.0)
-    assert cfg.node_config.reranker == NodeReranker.mmr
+    assert cfg.node_config.reranker == Reranker.mmr
     assert cfg.node_config.mmr_lambda == 0.5
 
 
@@ -58,7 +58,7 @@ def test_does_not_mutate_singleton():
     before = EDGE_HYBRID_SEARCH_RRF.limit
     _ = build_edge_search_config('mmr', mmr_lambda=0.3, limit=999, min_score=0.0)
     assert EDGE_HYBRID_SEARCH_RRF.limit == before
-    assert EDGE_HYBRID_SEARCH_RRF.edge_config.reranker == EdgeReranker.rrf
+    assert EDGE_HYBRID_SEARCH_RRF.edge_config.reranker == Reranker.rrf
 
 
 def test_unknown_reranker_raises():

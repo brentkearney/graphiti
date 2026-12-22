@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import yaml
@@ -74,11 +74,22 @@ async def count_objects(cls, driver, group_id: str) -> int:
     return int(records[0]['c']) if records else 0
 
 
+def _ops_for(cls, driver):
+    if cls is EntityNode:
+        return driver.entity_node_ops
+    if cls is EntityEdge:
+        return driver.entity_edge_ops
+    if cls is CommunityNode:
+        return driver.community_node_ops
+    raise TypeError(f'Unsupported reembed model: {cls!r}')
+
+
 async def load_all(cls, driver, group_id: str, page_size: int) -> list:
+    ops = _ops_for(cls, driver)
     try:
-        items = await cls.get_by_group_ids(driver, [group_id], limit=None)
+        items = await ops.get_by_group_ids(driver, [group_id], limit=None)
     except GroupsEdgesNotFoundError:
-        # EntityEdge.get_by_group_ids raises instead of returning [] when a group has
+        # EntityEdge get_by_group_ids can raise instead of returning [] when a group has
         # zero edges (nodes/communities return []); treat as empty so sparse graphs
         # still migrate and get marked.
         items = []
@@ -104,7 +115,7 @@ async def write_marker(driver, run: int, stats: dict) -> None:
         'CREATE (:AtvenuEmbeddingMeta {version: $version, applied_at: $ts, run: $run, '
         'stats: $stats})',
         version=MARKER_VERSION,
-        ts=datetime.now(timezone.utc).isoformat(),
+        ts=datetime.now(UTC).isoformat(),
         run=run,
         stats=json.dumps(stats),
     )
@@ -201,9 +212,15 @@ async def main() -> int:
 
         # Phase 2: save every type, collecting per-object save failures. reembedded
         # reflects what actually persisted (attempted minus failed), even on error.
-        node_fail = await save_all(nodes, lambda n: n.save(driver), args.concurrency)
-        edge_fail = await save_all(edges, lambda e: e.save(driver), args.concurrency)
-        comm_fail = await save_all(communities, lambda c: c.save(driver), args.concurrency)
+        node_fail = await save_all(
+            nodes, lambda n: driver.entity_node_ops.save(driver, n), args.concurrency
+        )
+        edge_fail = await save_all(
+            edges, lambda e: driver.entity_edge_ops.save(driver, e), args.concurrency
+        )
+        comm_fail = await save_all(
+            communities, lambda c: driver.community_node_ops.save(driver, c), args.concurrency
+        )
         failures = node_fail + edge_fail + comm_fail
 
         out['failures'] = failures

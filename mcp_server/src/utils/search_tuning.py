@@ -6,16 +6,13 @@ singletons: every builder returns a deep copy.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from graphiti_core.search.search_config import EdgeReranker, NodeReranker, SearchConfig
-from graphiti_core.search.search_config_recipes import (
-    EDGE_HYBRID_SEARCH_CROSS_ENCODER,
-    EDGE_HYBRID_SEARCH_NODE_DISTANCE,
-    EDGE_HYBRID_SEARCH_RRF,
-    NODE_HYBRID_SEARCH_CROSS_ENCODER,
-    NODE_HYBRID_SEARCH_NODE_DISTANCE,
-    NODE_HYBRID_SEARCH_RRF,
+from graphiti_core.search.search_config import (
+    Reranker,
+    SearchConfig,
+    SearchScope,
+    build_search_config,
 )
 from graphiti_core.search.search_filters import (
     ComparisonOperator,
@@ -33,7 +30,8 @@ VALID_RERANKERS = {'rrf', 'mmr', 'cross_encoder'}
 MMR_NO_FILTER_SCORE = -2.0
 
 
-def build_edge_search_config(
+def _build_scoped_search_config(
+    scope: SearchScope,
     reranker: str,
     mmr_lambda: float,
     limit: int,
@@ -44,21 +42,40 @@ def build_edge_search_config(
         raise ValueError(f'unknown reranker: {reranker!r}')
 
     if center_node_uuid is not None:
-        config = EDGE_HYBRID_SEARCH_NODE_DISTANCE.model_copy(deep=True)
+        selected_reranker = Reranker.node_distance
     elif reranker == 'cross_encoder':
-        config = EDGE_HYBRID_SEARCH_CROSS_ENCODER.model_copy(deep=True)
+        selected_reranker = Reranker.cross_encoder
     elif reranker == 'mmr':
-        config = EDGE_HYBRID_SEARCH_RRF.model_copy(deep=True)
-        assert config.edge_config is not None  # RRF recipe always sets edge_config
-        config.edge_config.reranker = EdgeReranker.mmr
-        config.edge_config.mmr_lambda = mmr_lambda
+        selected_reranker = Reranker.mmr
         min_score = MMR_NO_FILTER_SCORE  # MMR must not filter; it only reorders
     else:  # 'rrf'
-        config = EDGE_HYBRID_SEARCH_RRF.model_copy(deep=True)
+        selected_reranker = Reranker.rrf
 
-    config.limit = limit
-    config.reranker_min_score = min_score
-    return config
+    return build_search_config(
+        scopes=[scope],
+        reranker=selected_reranker,
+        limit=limit,
+        mmr_lambda=mmr_lambda,
+        reranker_min_score=min_score,
+        center_node_uuid=center_node_uuid,
+    )
+
+
+def build_edge_search_config(
+    reranker: str,
+    mmr_lambda: float,
+    limit: int,
+    min_score: float,
+    center_node_uuid: str | None = None,
+) -> SearchConfig:
+    return _build_scoped_search_config(
+        SearchScope.edges,
+        reranker=reranker,
+        mmr_lambda=mmr_lambda,
+        limit=limit,
+        min_score=min_score,
+        center_node_uuid=center_node_uuid,
+    )
 
 
 def build_node_search_config(
@@ -68,25 +85,14 @@ def build_node_search_config(
     min_score: float,
     center_node_uuid: str | None = None,
 ) -> SearchConfig:
-    if reranker not in VALID_RERANKERS:
-        raise ValueError(f'unknown reranker: {reranker!r}')
-
-    if center_node_uuid is not None:
-        config = NODE_HYBRID_SEARCH_NODE_DISTANCE.model_copy(deep=True)
-    elif reranker == 'cross_encoder':
-        config = NODE_HYBRID_SEARCH_CROSS_ENCODER.model_copy(deep=True)
-    elif reranker == 'mmr':
-        config = NODE_HYBRID_SEARCH_RRF.model_copy(deep=True)
-        assert config.node_config is not None  # RRF recipe always sets node_config
-        config.node_config.reranker = NodeReranker.mmr
-        config.node_config.mmr_lambda = mmr_lambda
-        min_score = MMR_NO_FILTER_SCORE  # MMR must not filter; it only reorders
-    else:  # 'rrf'
-        config = NODE_HYBRID_SEARCH_RRF.model_copy(deep=True)
-
-    config.limit = limit
-    config.reranker_min_score = min_score
-    return config
+    return _build_scoped_search_config(
+        SearchScope.nodes,
+        reranker=reranker,
+        mmr_lambda=mmr_lambda,
+        limit=limit,
+        min_score=min_score,
+        center_node_uuid=center_node_uuid,
+    )
 
 
 def apply_liveness_filter(search_filter: SearchFilters | None) -> SearchFilters:
@@ -97,7 +103,7 @@ def apply_liveness_filter(search_filter: SearchFilters | None) -> SearchFilters:
     wins). Node search is unaffected — only edges carry temporal invalidation.
     """
     sf = search_filter.model_copy(deep=True) if search_filter is not None else SearchFilters()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     if sf.expired_at is None:
         sf.expired_at = [[DateFilter(comparison_operator=ComparisonOperator.is_null)]]

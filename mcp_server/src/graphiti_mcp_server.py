@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from config.schema import GraphitiConfig, ServerConfig
+from config.schema import GraphitiConfig, SearchTuningConfig, ServerConfig
 from models.response_types import (
     BuildCommunitiesResponse,
     CommunityResult,
@@ -169,6 +169,14 @@ logger = logging.getLogger(__name__)
 
 # Create global config instance - will be properly initialized later
 config: GraphitiConfig
+
+
+def _get_search_config() -> SearchTuningConfig:
+    svc_config = getattr(graphiti_service, 'config', None) if graphiti_service is not None else None
+    if svc_config is not None:
+        return svc_config.search
+    current_config = globals().get('config')
+    return current_config.search if current_config is not None else SearchTuningConfig()
 
 # MCP server instructions
 GRAPHITI_MCP_INSTRUCTIONS = """
@@ -604,7 +612,8 @@ async def search_nodes(
         return ErrorResponse(error='Graphiti service not initialized')
 
     try:
-        max_nodes = max_nodes if max_nodes is not None else config.search.max_nodes
+        search_cfg = _get_search_config()
+        max_nodes = max_nodes if max_nodes is not None else search_cfg.max_nodes
 
         client = await graphiti_service.get_client()
 
@@ -615,10 +624,10 @@ async def search_nodes(
         search_filters = SearchFilters(node_labels=entity_types)
 
         node_config = build_node_search_config(
-            reranker=config.search.reranker,
-            mmr_lambda=config.search.mmr_lambda,
+            reranker=search_cfg.reranker,
+            mmr_lambda=search_cfg.mmr_lambda,
             limit=max_nodes,
-            min_score=config.search.reranker_min_score,
+            min_score=search_cfg.reranker_min_score,
             center_node_uuid=center_node_uuid,
         )
 
@@ -636,7 +645,8 @@ async def search_nodes(
         )
 
         nodes = results.nodes[:max_nodes] if results.nodes else []
-        scores = results.node_reranker_scores[:max_nodes] if results.node_reranker_scores else []
+        raw_scores = getattr(results, 'node_reranker_scores', None) or []
+        scores = raw_scores[:max_nodes]
 
         if not nodes:
             return NodeSearchResponse(message='No relevant nodes found', nodes=[])
@@ -690,11 +700,12 @@ async def search_memory_facts(
 
     try:
         # Resolve defaults from config.
-        max_facts = max_facts if max_facts is not None else config.search.max_facts
+        search_cfg = _get_search_config()
+        max_facts = max_facts if max_facts is not None else search_cfg.max_facts
         include_invalidated = (
             include_invalidated
             if include_invalidated is not None
-            else (not config.search.exclude_invalidated)
+            else (not search_cfg.exclude_invalidated)
         )
 
         if max_facts <= 0:
@@ -722,10 +733,10 @@ async def search_memory_facts(
             return ErrorResponse(error='At least one group ID is required')
 
         edge_config = build_edge_search_config(
-            reranker=config.search.reranker,
-            mmr_lambda=config.search.mmr_lambda,
+            reranker=search_cfg.reranker,
+            mmr_lambda=search_cfg.mmr_lambda,
             limit=max_facts,
-            min_score=config.search.reranker_min_score,
+            min_score=search_cfg.reranker_min_score,
             center_node_uuid=center_node_uuid,
         )
         assert edge_config.edge_config is not None
@@ -743,7 +754,8 @@ async def search_memory_facts(
         )
 
         edges = results.edges[:max_facts] if results.edges else []
-        scores = results.edge_reranker_scores[:max_facts] if results.edge_reranker_scores else []
+        raw_scores = getattr(results, 'edge_reranker_scores', None) or []
+        scores = raw_scores[:max_facts]
 
         if not edges:
             return FactSearchResponse(message='No relevant facts found', facts=[])
